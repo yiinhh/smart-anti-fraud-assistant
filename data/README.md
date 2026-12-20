@@ -59,3 +59,9 @@ for item in records:
 正则初筛已发现 31 条疑似手机号、54 条疑似身份证号码、87 条包含 URL、21 条包含电子邮件的有效文本（类别可能重叠，不能证明这些值真实或有效）。这是暂停公开原始数据的理由；正则筛查不足以替代人工复核。
 
 详细一周计划见 [PLAN.md](../docs/PLAN.md)，模型接口见 [INTERFACE.md](../docs/INTERFACE.md)。
+
+## 已完成的清洗结果
+
+本地处理后的数据已生成：`data/processed/train.csv`、`eval.csv`、`test.csv` 与 `cleaning_report.json`。原始数据 30,308 条，最终 28,827 条，重新检查无精确重复或达到本项目设定的近重复阈值的配对。
+
+复现命令：`python scripts/get_data.py` 验证原始数据后运行 `python scripts/clean_data.py`。处理细节、测试结果、各集合类别数及局限见 [数据清洗与去重报告](../docs/DATA_CLEANING.md)。原始和处理后的文本均不提交 Git。
