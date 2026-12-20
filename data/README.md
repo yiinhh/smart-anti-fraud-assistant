@@ -1,18 +1,61 @@
-# 数据计划
-目标：中文文本，标签 normal / suspected_fraud；风险标签属于教学数据定义，不代表司法认定。CSV UTF-8 字段：text,label,source,group_id；如有 subtype、synthetic 可追加。
- 
-## 候选来源（尚未完成下载或人工审查）
-0. 优先核查 quanshiyun/anti_fraud_dataset: https://huggingface.co/datasets/quanshiyun/anti_fraud_dataset — 数据卡标注 GPL-3.0，提供中文经济诈骗对话、is_fraud 标签以及现成 train/eval/test 文件。公开预览可见二分类字段；先核查数据的原始来源、构造方式、隐私与 GPL-3.0 分发义务，确认来源合规后再获取。仅抽取 input 文本与 output JSON 中的 is_fraud 标签，禁止将理由、标签或 instruction 混入模型输入。即使使用官方拆分，也检查跨集近重复；如来源无法确认或为合成数据，应相应说明或更换数据。
-1. TeleAntiFraud: https://huggingface.co/datasets/JimmyMa99/TeleAntiFraud — 数据卡标注 Apache-2.0；中文电话文本/音频反诈数据，下载需登录并同意共享账户信息。优先核查文本分类数据、许可条款、字段和使用范围；仅处理文本，不下载庞大音频。
-2. ChiFraud: https://github.com/xuemingxxx/ChiFraud — 中文网络风险文本研究数据，类别与电诈不同，需另行确认数据许可、任务适配性，未确认前不下载用于训练。
-3. Chinese conversation and spam: https://huggingface.co/datasets/paulkm/chinese_conversation_and_spam — 数据卡标注 Apache-2.0；仅作普通/垃圾信息辅助候选，垃圾信息不得直接视为诈骗，需符合授权并重新人工审查标注。
-4. UCI SMS Spam Collection: https://doi.org/10.24432/C5CC84 — CC BY 4.0，英文垃圾短信，不适合作为中文反诈系统的主数据；只能用于独立技术验证。
+# 中文智能反诈数据集说明
 
-D1 需落实：确认数据下载、许可、来源、标签和隐私。必要时自行编写普通及风险案例的脱敏教育性摘要并由两人交叉标注，标出合成/来源，不把它当真实场景验证。不能复制未授权的聊天记录或可识别个人信息。
- 
-## 清洗与实验协议
-- 去空行、规范 Unicode；脱敏联系方式、个人标识、链接；避免输入文本本身导致隐私曝光。
-- 按 label 与 source 统计；根据近重复、来源对话或模板 group_id 分组；先划分训练/验证/测试（目标 70/15/15，若数据集有官方合理划分则优先采用），之后仅在训练数据 fit TF-IDF。
-- 三组模型使用相同划分及评价口径；验证集调参/阈值，测试集仅最终评价。
-- 原始数据和衍生数据默认不提交 Git；README 记录获取方法、许可和复现步骤。
+## 数据来源及取得方法
 
+项目当前候选训练数据： [quanshiyun/anti_fraud_dataset](https://huggingface.co/datasets/quanshiyun/anti_fraud_dataset/tree/main)。发布者的数据卡标注 GPL-3.0；尚未独立核实原始对话来源、构造方式及是否含真实个人信息。因此数据仅作课程研究候选，使用前需核对许可、评估隐私，不能声称全部为真实电诈记录。
+
+原始三个文件不进入公开仓库（发现疑似号码和链接）。从源站自行下载至 `data/raw/`，不要将原始文本或数据衍生内容重新分发到公开 GitHub。项目清单 [data-manifest.json](../docs/data-manifest.json) 包含本组本地文件的精确字节数和 SHA-256 校验值。
+
+Windows PowerShell（在仓库根目录运行）：
+
+```powershell
+python scripts/get_data.py --download
+python scripts/get_data.py
+```
+
+第一条命令在明确同意数据来源和使用条件后使用；只下载 manifest 指定的三个文件，校验 SHA-256；已存在同名文件时不覆盖。也可以通过 Hugging Face 页面手动下载到 data/raw/ 后直接运行第二条验证。若哈希不匹配，停止并核对上游版本，不要绕过校验。文件保存在 Git 忽略目录。
+
+## 已核验的本地原始数据（未去重）
+
+| 划分 | 文件 | 原始条数 | 正常 | 诈骗标签 | 无效 | 完全重复额外行 |
+|---|---|---:|---:|---:|---:|---:|
+| 训练 | train0902_alpaca.jsonl | 24246 | 12120 | 12114 | 12 | 827 |
+| 验证 | eval0902_alpaca.jsonl | 3031 | 1528 | 1502 | 1 | 10 |
+| 测试 | test0902_alpaca.jsonl | 3031 | 1492 | 1538 | 1 | 14 |
+| 合计 | — | 30308 | 15140 | 15154 | 14 | 851 |
+
+注：“无效”指文本为空或标签不是布尔值；全部文件可作为 JSON 数组解析。重复统计仅在有效样本中，文本删除空白后做精确匹配，未检查语义近重复。两份集合之间不同的重复文本数量：训练/验证 183，训练/测试 200，验证/测试 25。不能直接按上游划分训练并声称独立测试，必须去重、检查标签冲突与近重复，保留独立测试集。
+
+## 格式、字段与标签
+
+虽然文件后缀为 .jsonl，实际是 UTF-8 JSON **数组**，要用 json.load() 解析整个文件，不能逐行 json.loads()。
+
+- input：中文对话文本，唯一模型输入。
+- output：JSON 字符串，解析其中的 is_fraud 布尔标签（True=1 疑似诈骗，False=0 正常）。不得将 output 内的其他信息作为模型特征，避免标签泄漏。
+- instruction：原任务指令，不用于分类模型输入。
+
+```python
+import json
+from pathlib import Path
+
+with Path("data/raw/train0902_alpaca.jsonl").open(encoding="utf-8-sig") as f:
+    records = json.load(f)
+for item in records:
+    text = item["input"]
+    label = json.loads(item["output"])["is_fraud"]
+    if isinstance(text, str) and text.strip() and type(label) is bool:
+        y = int(label)
+        # 文本脱敏、去重后，才进入训练流程
+```
+
+## 后续清洗与评估
+
+1. 过滤无效记录、检查同文不同标签与空值；保留来源和原始划分记录。
+2. 脱敏姓名、电话、身份证/账号、邮件、链接等，不能浏览数据记录里的可疑链接，也不对外展示原始话术。
+3. 在有效文本标准化后全局去重，近重复按对话/模板分组；重新划分或在不污染测试集的前提下修复原有 split；记录最终数量。TF-IDF 只在训练集拟合，验证集调参，测试集仅用于最终评估。
+4. 同样数据划分对比朴素贝叶斯、逻辑回归、线性 SVM；重点报告诈骗类 Precision、Recall、F1、混淆矩阵及典型错误（示例须脱敏）。
+5. 额外编制独立的、经人工核验且不泄露隐私的教育案例测试集，清楚标注真实公开摘要/人工构造来源。不可用合成测试声称真实现场效果。
+
+正则初筛已发现 31 条疑似手机号、54 条疑似身份证号码、87 条包含 URL、21 条包含电子邮件的有效文本（类别可能重叠，不能证明这些值真实或有效）。这是暂停公开原始数据的理由；正则筛查不足以替代人工复核。
+
+详细一周计划见 [PLAN.md](../docs/PLAN.md)，模型接口见 [INTERFACE.md](../docs/INTERFACE.md)。

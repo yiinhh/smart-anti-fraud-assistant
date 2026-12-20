@@ -1,0 +1,57 @@
+{
+  "source": "https://huggingface.co/datasets/quanshiyun/anti_fraud_dataset",
+  "license_declared": "GPL-3.0 (dataset card; upstream provenance not independently verified)",
+  "format": "UTF-8 JSON array despite .jsonl suffix",
+  "files": [
+    {
+      "split": "train",
+      "name": "train0902_alpaca.jsonl",
+      "bytes": 25474468,
+      "sha256": "0e781c9f2adb1dd71f9b5ad0ab645613c08ebb6182fa28bd595ca4bdff4a6c56",
+      "rows": 24246,
+      "normal": 12120,
+      "fraud": 12114,
+      "invalid": 12,
+      "duplicate_rows": 827,
+      "phone_like": 25,
+      "id_like": 41,
+      "url_like": 72,
+      "email_like": 16
+    },
+    {
+      "split": "eval",
+      "name": "eval0902_alpaca.jsonl",
+      "bytes": 3158321,
+      "sha256": "c3342316e58fcb2e89125835d8d87a6712a59eeabebe2033c179f3f60dab97f4",
+      "rows": 3031,
+      "normal": 1528,
+      "fraud": 1502,
+      "invalid": 1,
+      "duplicate_rows": 10,
+      "phone_like": 4,
+      "id_like": 4,
+      "url_like": 9,
+      "email_like": 3
+    },
+    {
+      "split": "test",
+      "name": "test0902_alpaca.jsonl",
+      "bytes": 3193707,
+      "sha256": "713a5b813f86e0853d19a3bc7edf9a728b6d7037cd4e9fc383b3757957ae58c2",
+      "rows": 3031,
+      "normal": 1492,
+      "fraud": 1538,
+      "invalid": 1,
+      "duplicate_rows": 14,
+      "phone_like": 2,
+      "id_like": 9,
+      "url_like": 6,
+      "email_like": 2
+    }
+  ],
+  "normalized_exact_cross_split_overlap": {
+    "train_eval": 183,
+    "train_test": 200,
+    "eval_test": 25
+  }
+}
