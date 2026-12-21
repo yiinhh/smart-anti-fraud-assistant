@@ -33,6 +33,26 @@ def _score(bundle, x):
     return estimator.predict_proba(x)[:, list(estimator.classes_).index(1)]
 
 
+def _calibrated_probability(bundle, score):
+    """Map a frozen model score to a validation-calibrated fraud probability.
+
+    The mapping is fitted on the validation split only and shipped inside the
+    artifact. Older artifacts without a calibrator remain readable, but expose
+    no probability instead of mislabelling their raw score as one.
+    """
+    calibrator = bundle.get("calibrator")
+    if calibrator is None or not hasattr(calibrator, "predict_proba"):
+        return None
+    try:
+        classes = [int(c) for c in calibrator.classes_]
+        if 1 not in classes:
+            return None
+        column = classes.index(1)
+        return float(calibrator.predict_proba(np.asarray([[score]], dtype=float))[0, column])
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return None
+
+
 def _feature_weights(estimator):
     if hasattr(estimator, "coef_"):
         return np.asarray(estimator.coef_[0])
@@ -69,8 +89,11 @@ def _evidence(bundle, x, fraud, limit=5):
 def predict(text, model):
     """Predict fraud vs normal with the validation-selected threshold.
 
-    The score concerns the suspected_fraud class, not the probability of whichever
-    label is displayed. A decision score is not a probability.
+    ``score`` keeps the original model semantics (``score_type`` describes it).
+    When the artifact has a validation-fitted calibrator, ``probability`` is the
+    calibrated fraud-class probability and ``probability_threshold`` is the
+    calibrated equivalent of the frozen score threshold. Without a calibrator
+    those fields are ``None``; callers must not relabel raw scores as probabilities.
     """
     if not isinstance(text, str) or not text.strip():
         raise ValueError("请输入非空中文文本。")
@@ -86,11 +109,16 @@ def predict(text, model):
     score = float(_score(model, x)[0])
     threshold = float(model["threshold"])
     fraud = score >= threshold
+    probability = _calibrated_probability(model, score)
+    probability_threshold = _calibrated_probability(model, threshold) if probability is not None else None
     notice = "仅为模型风险提示，不能认定诈骗或保证安全；请通过官方渠道独立核实。"
     if len(cleaned) <= 50:
         notice += " 当前文本较短，模型对此类样本的识别能力有限，请提供完整上下文。"
     return {"label": "suspected_fraud" if fraud else "normal",
             "score": score, "score_type": model["score_type"], "threshold": threshold,
+            "probability": probability,
+            "probability_threshold": probability_threshold,
+            "probability_type": "calibrated_probability" if probability is not None else None,
             "model_name": model["model_name"], "evidence": _evidence(model, x, fraud),
             "notice": notice}
 

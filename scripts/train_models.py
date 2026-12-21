@@ -71,6 +71,29 @@ def metrics(y, s, threshold):
                 false_positive_rate=fp/(fp+tn), tn=tn, fp=fp, fn=fn, tp=tp)
 
 
+def fit_calibrator(y_true, validation_scores):
+    """Fit one-dimensional sigmoid calibration on validation scores only."""
+    calibrator = LogisticRegression(max_iter=1000)
+    calibrator.fit(np.asarray(validation_scores, dtype=float).reshape(-1, 1), y_true)
+    return calibrator
+
+
+def calibrated_probabilities(calibrator, scores):
+    scores = np.asarray(scores, dtype=float).reshape(-1, 1)
+    classes = [int(c) for c in calibrator.classes_]
+    if 1 not in classes:
+        raise ValueError("Calibrator does not contain the fraud class.")
+    return calibrator.predict_proba(scores)[:, classes.index(1)]
+
+
+def probability_scores(y_true, probabilities):
+    """Brier and log-loss for the calibrated fraud probabilities."""
+    y = np.asarray(y_true, dtype=float)
+    p = np.clip(np.asarray(probabilities, dtype=float), 1e-12, 1 - 1e-12)
+    return dict(test_brier=float(np.mean((p - y) ** 2)),
+                test_log_loss=float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))))
+
+
 def candidate_configs():
     return {
         "multinomial_nb": [(dict(alpha=a), MultinomialNB(alpha=a), "uncalibrated_probability") for a in (0.1, 0.5, 1.0)],
@@ -163,7 +186,19 @@ def main():
     winner = max(chosen, key=lambda n: chosen[n][0])
     print(f"Frozen best model by validation F1: {winner}", flush=True)
 
-    # Test data are loaded only after every model family, threshold and winner have been frozen.
+    # Calibrate only after each family's model and threshold are frozen. The
+    # sigmoid is fitted on validation scores; the test split remains untouched.
+    calibrators = {}
+    for name, (_, trial, estimator) in chosen.items():
+        validation_scores = scores(estimator, x_val, trial["score_type"])
+        calibrator = fit_calibrator(y_val, validation_scores)
+        probability_threshold = float(calibrated_probabilities(calibrator, [trial["threshold"]])[0])
+        calibrators[name] = (calibrator, probability_threshold)
+        print(f"{name}: calibration fitted on {len(y_val)} validation rows; "
+              f"probability threshold={probability_threshold:.6f}", flush=True)
+
+    # Test data are loaded only after every model family, threshold, calibration
+    # mapping and winner have been frozen.
     test = read_split("test")
     if set(test.group_id) & (set(train.group_id) | set(val.group_id)):
         raise ValueError("Test group overlap detected.")
@@ -176,18 +211,29 @@ def main():
         infer_seconds = time.perf_counter()-t0
         test_scores[name] = sc
         mm = metrics(y_test, sc, trial["threshold"])
-        final[name] = {**trial, "test": mm, "test_score_seconds": infer_seconds}
+        calibrator, probability_threshold = calibrators[name]
+        probability_test = calibrated_probabilities(calibrator, sc)
+        probability_metrics = probability_scores(y_test, probability_test)
+        final[name] = {**trial, "test": mm, "test_score_seconds": infer_seconds,
+                       "probability": {"threshold": probability_threshold,
+                                       "fit_split": "eval",
+                                       "method": "sigmoid calibration on frozen scores",
+                                       **probability_metrics}}
         payload = {"artifact_version": 1, "model_name": name, "vectorizer": vectorizer,
                    "classifier": estimator, "threshold": trial["threshold"], "score_type": trial["score_type"],
+                   "calibrator": calibrator, "probability_threshold": probability_threshold,
                    "params": trial["params"], "sklearn_version": sklearn.__version__}
         joblib.dump(payload, MODELS / f"{name}.joblib", compress=3)
         if name == winner:
             joblib.dump(payload, MODELS / "best_model.joblib", compress=3)
-        print(f"{name}: TEST F1={mm['f1']:.4f}, recall={mm['recall']:.4f}, precision={mm['precision']:.4f}", flush=True)
+        print(f"{name}: TEST F1={mm['f1']:.4f}, recall={mm['recall']:.4f}, precision={mm['precision']:.4f}, "
+              f"Brier={probability_metrics['test_brier']:.4f}, "
+              f"log-loss={probability_metrics['test_log_loss']:.4f}", flush=True)
     # Smoke test a neutral fabricated message without logging its content.
     bundle = load_model()
     pred = predict("请确认明天课程的教室和上课时间。", bundle)
     assert pred["label"] in ("normal","suspected_fraud") and isinstance(pred["score"], float)
+    assert 0 <= pred["probability"] <= 1 and isinstance(pred["probability"], float)
     # Descriptive diagnostic only; no model or threshold changes after looking at test.
     lengths = test.text.str.len().to_numpy()
     length_breakdown = {}

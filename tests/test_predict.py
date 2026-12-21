@@ -22,7 +22,29 @@ def test_api_contract():
     assert 0 <= result["score"] <= 1
     assert result["score_type"] == "uncalibrated_probability"
     assert result["threshold"] == .5
+    assert result["probability"] is None
+    assert result["probability_type"] is None
     assert isinstance(result["evidence"], list)
+
+
+def calibrated_bundle():
+    result = bundle()
+    calibrator = LogisticRegression().fit(np.array([[0.1], [0.4], [0.6], [0.9]]), [0, 0, 1, 1])
+    classes = list(calibrator.classes_)
+    result["calibrator"] = calibrator
+    result["probability_threshold"] = float(
+        calibrator.predict_proba([[0.5]])[0, classes.index(1)]
+    )
+    return result
+
+
+def test_calibrated_probability_contract():
+    result = predict("课程安排正常", calibrated_bundle())
+    assert 0 <= result["probability"] <= 1
+    assert result["probability_type"] == "calibrated_probability"
+    assert result["probability_threshold"] is not None
+    expected = "suspected_fraud" if result["probability"] >= result["probability_threshold"] else "normal"
+    assert result["label"] == expected
 
 
 def test_invalid_inputs(tmp_path):

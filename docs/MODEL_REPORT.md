@@ -1,11 +1,13 @@
 # 第一轮反诈模型训练与对比实验
 
+> 2026-12-21 更新：在不改变冻结模型和原始分类阈值的前提下，增加了“验证集 sigmoid 概率校准层”，供前端显示校准后的诈骗概率；三个模型的原始测试 F1、召回率、Precision 保持不变。校准结果见下文“概率校准”。
+
 ## 实验设置
 - 数据：完成全局精确/近重复去重和脱敏的固定数据版本。train 22,845，eval 2,975，test 3,007（其中正常 1,477、疑似诈骗 1,530）。
 - TF-IDF 仅在 train 拟合，字符 2–4 gram，min_df=3，词表上限 150,000、sublinear TF 和 L2 归一化；实际获得 150,000 特征。
-- Python 3.11.6、scikit-learn 1.9.1、随机种子 42。
+- Python 3.11.6、scikit-learn 1.9.1、随机种子 42。2026-12-21 在本地 Python 3.12.14、scikit-learn 1.10.0 下复跑并拟合新增校准层，三个模型的测试 F1、召回率、Precision 与上表一致；仓库内 [model_metrics.json](model_metrics.json) 记录的是这次复跑及校准指标。
 - 三模型分别设三组配置，共九组。针对每组预测分数，由验证集最大化诈骗正类 F1 选择阈值，F1 平局优先召回率。每类最佳配置及综合冠军都按验证集 F1、召回率、AP 排序，测试集未参与向量化拟合、超参数、阈值或默认模型选择。
-- 冻结后才读取和评估测试集。报告的阈值用于判定 score>=threshold 为疑似诈骗；概率未经过校准，SVM 决策分数也是非概率。
+- 冻结后才读取和评估测试集。报告的阈值用于判定 score>=threshold 为疑似诈骗；原始 score 未经过校准，SVM 决策分数也不是概率。2026-12-21 起，工件另存由验证集拟合的概率校准层；页面展示的 `probability` 是校准后的诈骗类概率。
 
 ## 九组验证实验
 | 模型 | 参数 | 验证 F1 | 验证召回率 |
@@ -27,7 +29,22 @@
 | 逻辑回归 | C=5.0 | 91.61% | 91.25% | 88.94% | 94.58% | 91.67% | 0.9719 |
 | 线性 SVM | C=1.0 | 91.50% | 90.92% | 88.02% | 95.10% | 91.42% | 0.9701 |
 
-选择逻辑回归作为首版模型，原因是验证 F1 最高，而非按测试集结果反向选择。SVM 召回率略高，但在该测试集多产生 18 个误报，少产生 8 个漏报；若后续要提高召回率，需在新的验证数据上预先制定代价权衡，不能用当前测试集重新挑阈值。逻辑回归阈值约 0.499931，未校准模型正类分数不代表实际诈骗概率。
+选择逻辑回归作为首版模型，原因是验证 F1 最高，而非按测试集结果反向选择。SVM 召回率略高，但在该测试集多产生 18 个误报，少产生 8 个漏报；若后续要提高召回率，需在新的验证数据上预先制定代价权衡，不能用当前测试集重新挑阈值。逻辑回归原始阈值约 0.499931；在该阈值对应的校准概率约为 44.21%。原始分数和未校准正类分数都不能直接当作实际诈骗概率。
+
+## 概率校准（2026-12-21）
+
+- 方法：在每类模型的原始分数与验证集标签上拟合单特征 sigmoid（Platt scaling，`LogisticRegression`）。校准层拟合只使用验证集 2,975 行，测试集不参与模型选择、阈值、校准或默认模型选择。
+- 保存：每个模型工件新增 `calibrator` 和 `probability_threshold`；`src/predict.py` 返回 `probability`、`probability_threshold`、`probability_type`。旧工件没有校准层时 `probability` 为 `None`，不能把原始 `score` 冒充概率。
+- 概率阈值：逻辑回归为 44.21%，多项式朴素贝叶斯为 76.25%，线性 SVM 为 41.54%；它们是各自原始验证阈值在同一 sigmoid 映射下的对应值。默认判断仍由冻结的原始阈值给出，单调校准下两者等价。
+- 校准质量（独立测试集，正值类为诈骗标签）：
+
+| 模型 | 概率阈值 | Brier | log-loss |
+|---|---:|---:|---:|
+| NB | 0.7625 | 0.1120 | 0.3555 |
+| LR | 0.4421 | 0.0656 | 0.2192 |
+| SVM | 0.4154 | 0.0663 | 0.2149 |
+
+Brier 和 log-loss 越低越好。默认逻辑回归的测试概率已完成一次校准后评估，但验证集同时被用于模型/阈值选择和校准拟合，因此若未来需要严格评估概率校准，应使用新的独立数据；当前测试集接近类别平衡，概率不能直接代表现实短信中的诈骗占比。
 
 ### 混淆矩阵（实际标签为行、预测为列）
 | 模型 | TN | FP | FN | TP |
@@ -49,5 +66,5 @@
 短文本样本仅 113 条，其中诈骗标签 14 条；短句表现显著低于整体，提示对话上下文重要，不能将 overall F1 当成单条短信识别性能。该分析用于披露局限、给短输入追加通用提示，不更改模型、阈值和测试集。当前测试集接近平衡，现实欺诈占比可能不同，线上误报/精确率不能由本实验直接推断。仍需独立、人工核验的真实风格测试，去重规则无法排除所有语义改写或生成模板相关性，来源与构造尚未完整核验。
 
 ## 结果文件与复现
-运行 `python scripts/train_models.py`（先按 data/README.md 获取与清洗）。模型保留于本地 models/，best_model.joblib 为默认模型。outputs/ 包含 model_metrics.json、model_comparison.csv、model_comparison.png、confusion_matrices.png、precision_recall_curves.png。完整汇总数值、数据哈希、模型参数和耗时另存 [model_metrics.json](model_metrics.json)，不含样本原文。可视化图见 [模型指标对比](figures/model_comparison.png)、[混淆矩阵](figures/confusion_matrices.png)、[PR 曲线](figures/precision_recall_curves.png)。
+运行 `python scripts/train_models.py`（先按 data/README.md 获取与清洗）。模型保留于本地 models/，best_model.joblib 为默认模型；每个工件同时包含验证集校准层。outputs/ 包含 model_metrics.json、model_comparison.csv、model_comparison.png、confusion_matrices.png、precision_recall_curves.png。完整汇总数值、数据哈希、模型参数、耗时和校准指标另存 [model_metrics.json](model_metrics.json)，不含样本原文。可视化图见 [模型指标对比](figures/model_comparison.png)、[混淆矩阵](figures/confusion_matrices.png)、[PR 曲线](figures/precision_recall_curves.png)。
 前端使用 [接口说明](INTERFACE.md)，可用 Python 调用或本地 HTTP API。模型工件含训练词表，公开仓库不上传模型或原始/清洗数据；按步骤本地复现。
