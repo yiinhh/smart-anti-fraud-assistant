@@ -146,7 +146,7 @@ def split_text(text: str, max_chars: int = CHUNK_CHARS) -> list[str]:
     return chunks
 
 
-def analyze_text(text: str, model) -> DocumentAnalysis:
+def analyze_text(text: str, model=None, *, batch_predict=None) -> DocumentAnalysis:
     """Analyse arbitrary-length text using only the local model.
 
     Chunks are scored independently. A document is flagged when any chunk is
@@ -165,12 +165,18 @@ def analyze_text(text: str, model) -> DocumentAnalysis:
     if not chunks:
         raise AnalysisError("没有提取到可分析的文字。")
 
+    batch_results = batch_predict(chunks) if batch_predict is not None else None
+    if batch_results is not None and len(batch_results) != len(chunks):
+        raise AnalysisError("模型返回的分段结果数量不一致。")
     scored: list[ChunkAnalysis] = []
     skipped = 0
     for index, chunk in enumerate(chunks):
         try:
-            result = predict(chunk, model)
+            result = predict(chunk, model) if batch_results is None else batch_results[index]
         except ValueError:
+            skipped += 1
+            continue
+        if result is None:
             skipped += 1
             continue
         scored.append(

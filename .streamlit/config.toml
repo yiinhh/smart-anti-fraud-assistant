@@ -10,4 +10,5 @@ font = "sans serif"
 gatherUsageStats = false
 
 [server]
+headless = true
 maxUploadSize = 20

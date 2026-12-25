@@ -68,3 +68,6 @@ Brier 和 log-loss 越低越好。默认逻辑回归的测试概率已完成一�
 ## 结果文件与复现
 运行 `python scripts/train_models.py`（先按 data/README.md 获取与清洗）。模型保留于本地 models/，best_model.joblib 为默认模型；每个工件同时包含验证集校准层。outputs/ 包含 model_metrics.json、model_comparison.csv、model_comparison.png、confusion_matrices.png、precision_recall_curves.png。完整汇总数值、数据哈希、模型参数、耗时和校准指标另存 [model_metrics.json](model_metrics.json)，不含样本原文。可视化图见 [模型指标对比](figures/model_comparison.png)、[混淆矩阵](figures/confusion_matrices.png)、[PR 曲线](figures/precision_recall_curves.png)。
 前端使用 [接口说明](INTERFACE.md)，可用 Python 调用或本地 HTTP API。模型工件含训练词表，公开仓库不上传模型或原始/清洗数据；按步骤本地复现。
+
+## 最终冻结模型评估（2026-12-23）
+详见 [最终冻结模型评估与典型案例](FINAL_EVALUATION.md)。BERT 在复核前原始留出测试集取得 F1 90.06%、Recall 95.03%、Precision 85.58%；复核诊断集 F1 91.92%。两套数据有不同评估目的；全新盲标测试仍待取得。

@@ -36,6 +36,7 @@ from src.official_sources import (
     VERIFICATION_TOOLS,
 )
 from src.predict import load_model
+from src.bert_predict import BertInferenceError, predict_bert_batch
 
 PAGE_TITLE = "智能反诈助手"
 MAX_PASTED_CHARS = 20_000
@@ -45,8 +46,14 @@ UPLOAD_TYPES = [extension.lstrip(".") for extension in SUPPORTED_EXTENSIONS]
 
 MODEL_NAMES = {
     "logistic_regression": "逻辑回归",
+    "bert": "BERT",
     "linear_svm": "线性 SVM",
     "multinomial_nb": "多项式朴素贝叶斯",
+}
+MODEL_MODES = {
+    "logistic": "快速检测 · 逻辑回归",
+    "bert": "语义检测 · BERT",
+    "both": "双模型对比",
 }
 EXAMPLES = {
     "customer_service": (
@@ -510,6 +517,7 @@ def _render_report(
     extraction: ExtractedDocument | None,
     input_mode: str,
     file_name: str | None,
+    comparison: dict[str, DocumentAnalysis] | None = None,
 ) -> None:
     parts: list[str] = ['<section class="af-report" aria-live="polite">']
     is_fraud = report.label == "suspected_fraud"
@@ -524,12 +532,12 @@ def _render_report(
         )
     elif high_findings:
         summary = (
-            "模型概率未达到判定阈值，但文本出现了官方资料列出的高风险话术，"
+            "模型分数未达到判定阈值，但文本出现了官方资料列出的高风险话术，"
             "建议优先按下方步骤核实。"
         )
     elif report.findings:
         summary = (
-            "模型概率未达到判定阈值，但文本含有需要核实的风险话术。"
+            "模型分数未达到判定阈值，但文本含有需要核实的风险话术。"
             "不要仅凭模型结果放心，请通过官方渠道确认。"
         )
     else:
@@ -538,17 +546,17 @@ def _render_report(
             "涉及转账、验证码、陌生链接或屏幕共享时，仍请通过官方渠道核实。"
         )
 
-    probability_text = _percent(report.probability) if report.probability is not None else "—"
+    probability_text = _percent(report.probability) if report.probability is not None else f"{report.peak_chunk.score:.3f}"
     probability_caption = (
         "模型估计的诈骗概率"
         + ("（按最可疑片段计）" if len(report.chunks) > 1 else "")
         if report.probability is not None
-        else "当前模型未提供校准概率"
+        else "原始风险分数（未经概率校准）"
     )
     threshold_text = (
         f"判定阈值 {_percent(report.probability_threshold)}"
         if report.probability_threshold is not None
-        else "判定阈值不可用"
+        else f"原始判定阈值 {report.peak_chunk.threshold:.3f}"
     )
     model_bits = [
         f"本地模型：{_model_label(report.model_name)}",
@@ -560,6 +568,12 @@ def _render_report(
     if report.skipped_chunks:
         model_bits.append(f"跳过无可用特征片段：{report.skipped_chunks}")
     meta = " · ".join(model_bits)
+    if comparison:
+        probability_text = "—"
+        probability_caption = "双模型分数分别展示，不合并为概率"
+        meta = "双模型独立判断 · 任一模型提示风险即建议核实"
+        summary = ("至少一个模型提示存在诈骗风险。请暂缓涉及资金或账户的操作，结合两种结果与官方渠道核实。"
+                   if is_fraud else "两个模型均未发现明显风险，但这不代表安全。涉及资金、验证码或陌生链接时，仍请通过官方渠道核实。")
 
     if input_mode == "file":
         source_desc = f"文件：{_esc(file_name or '未命名文件')}"
@@ -595,11 +609,28 @@ def _render_report(
             f'<p class="af-meta">{source_desc}</p>',
         ]
     )
-    if report.probability is None:
+    if report.probability is None and not comparison:
         parts.append(
-            '<p class="af-caution">当前模型文件缺少概率校准层，无法显示校准概率。'
-            "请先运行 <code>scripts/train_models.py</code> 重新训练。</p>"
+            '<p class="af-caution">当前模型未提供校准概率，所示数值仅为模型原始评分，'
+            "不能解释为真实诈骗发生概率。</p>"
         )
+    if comparison:
+        parts.append('<div class="af-section"><h3 class="af-section-title">两种模型的独立判断</h3>')
+        for key, item in comparison.items():
+            risk = item.label == "suspected_fraud"
+            score = item.peak_chunk.score
+            threshold = item.peak_chunk.threshold
+            score_info = (f"校准概率 {_percent(item.probability)} · 校准阈值 {_percent(item.probability_threshold)}"
+                          if item.probability is not None and item.probability_threshold is not None
+                          else f"原始评分 {score:.3f} · 判定阈值 {threshold:.3f}（未校准）")
+            parts.append(f'<div class="af-finding"><div class="af-finding-head"><span class="af-finding-title">{_esc(_model_label(item.model_name))}</span></div>'
+                         f'<h3 class="af-verdict {"fraud" if risk else "normal"}">{"疑似诈骗" if risk else "未发现明显风险"}</h3>'
+                         f'<p class="af-meta">{_esc(score_info)} · 已检测 {len(item.chunks)} 个片段 · 跳过 {item.skipped_chunks} 个片段</p></div>')
+        if len({r.label for r in comparison.values()}) > 1:
+            parts.append('<p class="af-caution">两种模型判断不一致，不能据此认定消息安全。请结合完整上下文并通过官方渠道核实。</p>')
+        else:
+            parts.append('<p class="af-section-lead">本次判断一致，不代表结果一定正确。</p>')
+        parts.append('<p class="af-section-lead">两种模型的阈值分别由验证集确定；原始分数不可横向比较或直接求平均。</p></div>')
     if "当前文本较短" in report.notice:
         parts.append(
             '<p class="af-caution">当前文本较短，模型对此类样本的识别能力有限，'
@@ -654,7 +685,7 @@ def _render_report(
     else:
         parts.append(
             '<p class="af-empty-note">未匹配到内置官方资料中的具体诈骗话术。'
-            "模型概率仍应结合上下文判断，不要仅凭本页结论转账或提供验证码。</p>"
+            "模型结果仍应结合上下文判断，不要仅凭本页结论转账或提供验证码。</p>"
         )
         parts.append(
             f'<p class="af-principle">官方通用提醒：'
@@ -736,7 +767,7 @@ def _render_report(
     parts.append("</div>")
 
     parts.append(
-        '<p class="af-footer">概率为本地训练模型的估计值，不是事实认定；'
+        '<p class="af-footer">模型分数与概率均为模型估计，不是事实认定；'
         "OCR 与关键词匹配都可能出错。仅用于课程演示与风险提醒，"
         "不构成法律或事实认定。</p>"
     )
@@ -754,14 +785,14 @@ def _get_model():
     return load_model()
 
 
-def _current_signature(message: str, uploaded_file) -> str:
+def _current_signature(message: str, uploaded_file, mode: str = "logistic") -> str:
     if uploaded_file is None:
         file_token = ""
     else:
         file_token = getattr(uploaded_file, "file_id", None) or (
             f"{uploaded_file.name}:{uploaded_file.size}"
         )
-    return hashlib.sha256(f"{file_token}\x00{message}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{mode}\x00{file_token}\x00{message}".encode("utf-8")).hexdigest()
 
 
 st.set_page_config(
@@ -777,29 +808,27 @@ st.markdown(
     <div class="af-hero">
       <div class="af-kicker">反诈信息分析 · 课程项目</div>
       <h1 class="af-title">{PAGE_TITLE}</h1>
-      <p class="af-subtitle">粘贴短信，或上传截图、PDF、Word 等文件。先提取全部文字，再给出本地模型估计的诈骗概率、官方资料列出的可疑话术，以及下一步核实路径。</p>
+      <p class="af-subtitle">粘贴短信，或上传截图、PDF、Word 等文件。选择本地识别模型，查看诈骗风险判断、官方资料列出的可疑话术，以及下一步核实路径。</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-try:
-    model = _get_model()
-except FileNotFoundError:
-    st.error(
-        "模型尚未准备好。请先在项目根目录运行 `python scripts/train_models.py`，"
-        "然后刷新本页。"
-    )
-    st.stop()
-except ValueError:
-    st.error("模型文件与当前接口版本不兼容。请按 README 重新训练模型后再试。")
-    st.stop()
-except Exception:
-    st.error("模型加载失败，请检查本地模型文件与依赖后重试。")
-    st.stop()
-
 st.session_state.setdefault("message", "")
 st.session_state.setdefault("analysis", None)
+st.session_state.setdefault("model_mode", "both")
+
+st.markdown('<span class="af-label">选择识别模式</span>', unsafe_allow_html=True)
+mode_cols = st.columns(3)
+for col, (key, label) in zip(mode_cols, MODEL_MODES.items()):
+    with col:
+        if st.button(label, key=f"mode_{key}", type="primary" if st.session_state["model_mode"] == key else "secondary", use_container_width=True):
+            st.session_state["model_mode"] = key
+            st.session_state["analysis"] = None
+            st.rerun()
+mode = st.session_state["model_mode"]
+st.caption("逻辑回归：识别文字特征与常见话术，速度快、便于解释；BERT：利用上下文语义与词序判断，需要更多计算。两者各有局限，双模型模式可辅助发现分歧。")
+st.caption(f"当前模式：{MODEL_MODES[mode]}" + ("（BERT 需加载权重，分析可能等待数十秒）" if mode != "logistic" else ""))
 
 st.markdown('<span class="af-label">短信、聊天记录或可疑文字</span>', unsafe_allow_html=True)
 message = st.text_area(
@@ -825,7 +854,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-signature = _current_signature(message, uploaded_file)
+signature = _current_signature(message, uploaded_file, mode)
 previous_analysis = st.session_state.get("analysis")
 if previous_analysis is not None and previous_analysis.get("signature") != signature:
     st.session_state["analysis"] = None
@@ -879,7 +908,13 @@ if detect_clicked:
                     analysis_text = "\n\n".join(parts).strip()
                     if not analysis_text:
                         raise AnalysisError("没有可分析的文字，请检查文件或输入内容。")
-                    report = analyze_text(analysis_text, model)
+                    comparison = {}
+                    if mode in ("logistic", "both"):
+                        comparison["logistic"] = analyze_text(analysis_text, _get_model())
+                    if mode in ("bert", "both"):
+                        comparison["bert"] = analyze_text(analysis_text, batch_predict=predict_bert_batch)
+                    # Conservative presentation: show the flagged model's report when models disagree.
+                    report = next((r for r in comparison.values() if r.label == "suspected_fraud"), next(iter(comparison.values())))
                     input_mode = (
                         "file+text" if extraction is not None and message.strip()
                         else "file" if extraction is not None
@@ -888,6 +923,7 @@ if detect_clicked:
                     st.session_state["analysis"] = {
                         "signature": signature,
                         "report": report,
+                        "comparison": comparison if mode == "both" else None,
                         "extraction": extraction,
                         "input_mode": input_mode,
                         "file_name": uploaded_file.name if uploaded_file is not None else None,
@@ -900,6 +936,9 @@ if detect_clicked:
             st.session_state["analysis"] = None
             if not extraction_failed:
                 st.error(str(exc))
+        except (BertInferenceError, FileNotFoundError) as exc:
+            st.session_state["analysis"] = None
+            st.error(str(exc))
         except Exception:
             st.session_state["analysis"] = None
             st.error("分析时出现异常，请稍后重试。若持续失败，请检查模型与 OCR 依赖。")
@@ -911,4 +950,5 @@ if analysis is not None:
         analysis["extraction"],
         analysis["input_mode"],
         analysis["file_name"],
+        analysis.get("comparison"),
     )

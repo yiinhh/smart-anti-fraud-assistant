@@ -6,6 +6,7 @@
 数据已清洗，三种基线模型、九组参数实验与冻结后的独立测试评估已完成；默认模型为逻辑回归（测试 F1 91.67%，诈骗标签召回率 94.58%）。前端已重构为统一报表页面，支持图片 OCR、PDF/Word/Excel/文本提取、验证集校准概率、官方资料引用和核实步骤；后端 Python 接口与本地 HTTP API 保留。当前本地测试 28 项通过。模型实验见 [训练报告](docs/MODEL_REPORT.md)，数据清洗见 [数据清洗报告](docs/DATA_CLEANING.md)，官方资料清单见 [官方资料与核实渠道](docs/OFFICIAL_SOURCES.md)。具体任务见 [一周计划](docs/PLAN.md)，数据要求见 [数据方案](data/README.md)，接口约定见 [模型接口](docs/INTERFACE.md)，课程要求逐项对照见 [课程要求对照表](docs/COURSE_REQUIREMENTS.md)，AI 使用记录见 [AI 工具使用说明](docs/AI_USAGE.md)。
 
 ## 主要功能
+- **双模型检测**：网页可选择逻辑回归（字符级 TF-IDF，快速）或 BERT（上下文语义判断），也可同时运行并对比两种结果；任一模型提示风险时建议进一步核实。分别使用各自验证集阈值，未校准的原始分数不能直接解释为真实诈骗概率，也不进行平均。
 - **多格式输入**：文本框；图片（PNG/JPG/WEBP/BMP/TIFF/GIF）本地 OCR；PDF 文字层或无文字层页面的 OCR；Word（含表格与内嵌图片）；Excel；TXT/MD/CSV/TSV/JSON/LOG。
 - **长文本分析**：按句/段合并为不超过 600 字符的片段，逐段调用模型；整份文件按最可疑片段给出风险判断，避免长文稀释。
 - **概率与理由**：模型工件包含验证集拟合的 sigmoid 校准层，页面展示校准后的诈骗概率和判定阈值；理由来自内置的官方公开资料摘录，并逐个给出链接。
@@ -37,10 +38,21 @@ python -m venv .venv
 
 ## 运行网页
 
+正式模型仅存于授权访问的私有 `smart-anti-fraud-models` 仓库。克隆并运行 `git lfs pull` 后，将该仓库的 `models/` 文件复制到本项目的 `models/` 目录（保持子目录结构）。BERT 运行需要完整的 `models/bert/20261221_080426_full/` 目录，包含模型权重、配置、分词器和验证集阈值文件。
+
+逻辑回归和网页使用主 `.venv`；BERT 自动优先使用独立 `.venv/bert` 环境（否则使用主环境）。若未安装 BERT 依赖，可在 Windows PowerShell 中执行：
+
+```powershell
+python -m venv .venv/bert
+.\.venv\bert\Scripts\python.exe -m pip install torch==2.9.1 transformers==4.57.1 pandas scikit-learn
+```
+
+如已搭建 BERT 训练环境，不需要重装。推理时只加载本地模型，支持 CPU 或可用的 CUDA GPU；长文本分窗口检测，不截掉末尾内容。每次 BERT 分析使用独立进程加载权重，会有额外等待时间。
+
 完成训练并生成 `models/best_model.joblib` 后，在项目根目录运行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run app.py
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.headless=true --server.port=8501 --browser.gatherUsageStats=false
 ```
 
 浏览器打开后可使用文本样例，或上传 [演示截图](examples/fake_sms_screenshot.png) 测试 OCR。页面中的示例文本与演示图片均为虚构；文件与文本仅在本机解析，输入不会写入项目文件。输入同时提供文字和文件时会合并分析；文件上限 20 MB，文本上限 20,000 字符。界面截图见 [首页](docs/screenshots/app_home.png) 与 [分析报告](docs/screenshots/app_report.png)。
@@ -54,3 +66,6 @@ python -m venv .venv
 
 ## 协作
 主分支 main；成员 A 使用 feature/model，成员 B 使用 feature/app，完成后通过 PR 合并。每日拉取并同步接口。贡献按实际工作记录。
+
+## 最终模型评估（2026-12-23）
+已冻结模型与阈值，在原始留出测试集（3,007 条）和复核诊断集（2,960 条）完成五个模型的对比。BERT 原始测试 F1 90.06%、Recall 95.03%，同训练数据的清洗版逻辑回归 F1 88.94%。误报与漏报脱敏案例、评估限制和复现命令见 [最终评估报告](docs/FINAL_EVALUATION.md)。全新独立盲标数据尚未取得。
