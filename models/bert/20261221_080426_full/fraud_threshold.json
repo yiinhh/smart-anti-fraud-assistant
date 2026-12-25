@@ -1,0 +1,6 @@
+{
+  "threshold": 0.04778006672859192,
+  "score_type": "uncalibrated_probability",
+  "positive_label": 1,
+  "selected_epoch": 1
+}

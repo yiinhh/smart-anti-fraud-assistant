@@ -26,17 +26,18 @@
 
 ### 1. 获取代码与模型
 
-从 [代码仓库](https://github.com/yiinhh/smart-anti-fraud-assistant) 的 **Code → Download ZIP** 下载并完整解压。使用 Git 的老师也可直接克隆。
+只检查逻辑回归时，从 [代码仓库](https://github.com/yiinhh/smart-anti-fraud-assistant) 选择 **Code → Download ZIP** 并完整解压。快速检测所需模型随代码提供。
 
-模型由项目组通过课程允许的私下提交方式提供，或者由已授权的老师登录 [私有模型仓库](https://github.com/yiinhh/smart-anti-fraud-models) 获取。若使用私有仓库，需先安装 Git LFS，然后执行：
+要体验 BERT 或双模型，请先安装 Git 和 Git LFS，再获取完整权重：
 
 ```powershell
 git lfs install
-git clone https://github.com/yiinhh/smart-anti-fraud-models.git
-git -C smart-anti-fraud-models lfs pull
+git clone https://github.com/yiinhh/smart-anti-fraud-assistant.git
+cd smart-anti-fraud-assistant
+git lfs pull
 ```
 
-从模型包或模型仓库复制所需文件到**代码项目**中的对应位置：
+若已下载 ZIP，也可以从 [BERT 权重文件页](https://github.com/yiinhh/smart-anti-fraud-assistant/blob/main/models/bert/20261221_080426_full/model.safetensors) 下载实际文件并替换同名指针文件。模型文件在项目中的位置如下：
 
 | 检查内容 | 文件在代码项目中的位置 |
 |---|---|
@@ -87,7 +88,7 @@ py -3.11 -m venv .venv\bert
 .\.venv\Scripts\python.exe -m pytest -q tests
 ```
 
-训练脚本生成包含验证集校准层的逻辑回归工件。BERT 训练见 [BERT 训练指南](docs/BERT_TRAINING.md)，冻结模型对比见 [最终评估](docs/FINAL_EVALUATION.md)。Python 与本地 HTTP 调用见 [接口说明](docs/INTERFACE.md)。公开仓库只提供代码和公开实验资料，课程检查所用的模型由项目组私下提供。
+训练脚本生成包含验证集校准层的逻辑回归工件。BERT 训练见 [BERT 训练指南](docs/BERT_TRAINING.md)，冻结模型对比见 [最终评估](docs/FINAL_EVALUATION.md)。Python 与本地 HTTP 调用见 [接口说明](docs/INTERFACE.md)。公开仓库提供代码、实验资料和两套推理模型，原始数据及清洗后的训练数据从原始来源单独获取。模型来源见 [模型说明](models/README.md)。
 
 ## 概率与官方资料
 - `src/predict.py` 保留原始模型分数 `score` / `score_type` 的兼容字段；新增的 `probability` 是验证集拟合的校准概率，`probability_threshold` 是原始判定阈值在校准映射下的对应值。测试集不参与校准拟合。
