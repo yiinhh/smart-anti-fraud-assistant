@@ -921,6 +921,11 @@ def _fill_example(example: str) -> None:
     st.session_state["analysis"] = None
 
 
+def _use_sample_audio() -> None:
+    st.session_state["voice_use_sample"] = True
+    st.session_state["analysis"] = None
+
+
 @st.cache_resource(show_spinner="正在加载识别模型…")
 def _get_model():
     return load_model()
@@ -1030,6 +1035,7 @@ st.session_state.setdefault("message", "")
 st.session_state.setdefault("analysis", None)
 st.session_state.setdefault("input_mode", "text")
 st.session_state.setdefault("voice_source", "麦克风录音")
+st.session_state.setdefault("voice_use_sample", False)
 bert_ready = _bert_ready()
 st.session_state.setdefault("model_mode", "both" if bert_ready else "logistic")
 
@@ -1044,6 +1050,8 @@ for col, (key, label) in zip(input_cols, INPUT_MODES.items()):
             use_container_width=True,
         ):
             st.session_state["input_mode"] = key
+            if key == "text":
+                st.session_state["voice_use_sample"] = False
             st.session_state["analysis"] = None
             st.rerun()
 input_mode_ui = st.session_state["input_mode"]
@@ -1094,43 +1102,68 @@ if input_mode_ui == "text":
         unsafe_allow_html=True,
     )
 else:
-    st.markdown('<span class="af-label">输入一段两个人的对话音频</span>', unsafe_allow_html=True)
-    voice_source = st.segmented_control(
-        "音频来源",
-        ["麦克风录音", "上传音频"],
-        key="voice_source",
-        label_visibility="collapsed",
-    ) or "麦克风录音"
-    if voice_source == "麦克风录音":
-        voice_audio = st.audio_input(
-            "录制对话（点击开始，再次点击停止）",
-            sample_rate=16000,
-            key="voice_recording",
-        )
+    sample_active = bool(st.session_state.get("voice_use_sample"))
+    if sample_active:
+        st.markdown('<span class="af-label">示例对话（虚构合成）</span>', unsafe_allow_html=True)
+        if AUDIO_SAMPLE_PATH.is_file():
+            sample_bytes = AUDIO_SAMPLE_PATH.read_bytes()
+            st.audio(sample_bytes, format="audio/wav")
+            st.markdown(
+                '<p class="af-helper">已加载约 49 秒的虚构双人对话；点击下方'
+                "“转写并分析示例对话”即可直接分析，无需上传。<br>"
+                "这是合成语音，角色标注是脚本设定，系统不会自动识别说话人。</p>",
+                unsafe_allow_html=True,
+            )
+            audio_bytes = sample_bytes
+            audio_name = "示例对话（合成）.wav"
+            if st.button("清除示例", key="clear_voice_sample"):
+                st.session_state["voice_use_sample"] = False
+                st.session_state["analysis"] = None
+                st.rerun()
+        else:
+            st.error("示例对话文件缺失，请改用麦克风录音或上传音频。")
+            if st.button("清除示例", key="clear_voice_sample_missing"):
+                st.session_state["voice_use_sample"] = False
+                st.session_state["analysis"] = None
+                st.rerun()
     else:
-        st.markdown('<span class="af-label">上传对话音频</span>', unsafe_allow_html=True)
-        voice_audio = st.file_uploader(
-            "上传对话音频",
-            type=AUDIO_UPLOAD_TYPES,
-            accept_multiple_files=False,
+        st.markdown('<span class="af-label">输入一段两个人的对话音频</span>', unsafe_allow_html=True)
+        voice_source = st.segmented_control(
+            "音频来源",
+            ["麦克风录音", "上传音频"],
+            key="voice_source",
             label_visibility="collapsed",
-            key="voice_upload",
-            help=f"单个音频，最多 {MAX_AUDIO_MB} MB。支持 {SUPPORTED_AUDIO_LABEL}。",
+        ) or "麦克风录音"
+        if voice_source == "麦克风录音":
+            voice_audio = st.audio_input(
+                "录制对话（点击开始，再次点击停止）",
+                sample_rate=16000,
+                key="voice_recording",
+            )
+        else:
+            st.markdown('<span class="af-label">上传对话音频</span>', unsafe_allow_html=True)
+            voice_audio = st.file_uploader(
+                "上传对话音频",
+                type=AUDIO_UPLOAD_TYPES,
+                accept_multiple_files=False,
+                label_visibility="collapsed",
+                key="voice_upload",
+                help=f"单个音频，最多 {MAX_AUDIO_MB} MB。支持 {SUPPORTED_AUDIO_LABEL}。",
+            )
+            if voice_audio is not None:
+                st.audio(voice_audio.getvalue(), format=_audio_mime(voice_audio.name))
+        st.markdown(
+            f'<p class="af-helper">推荐把设备放在两人附近再开始录音，也可以上传已有通话录音。'
+            f"单个音频不超过 {_esc(AUDIO_LIMIT_LABEL)}，支持 {_esc(SUPPORTED_AUDIO_LABEL)}。<br>"
+            "语音转写和分析只在本机完成，不调用在线语音识别；请确认已获得录音各方同意。"
+            "当前按整段对话判断，系统不会自动确认说话人身份。</p>",
+            unsafe_allow_html=True,
         )
         if voice_audio is not None:
-            st.audio(voice_audio.getvalue(), format=_audio_mime(voice_audio.name))
-    st.markdown(
-        f'<p class="af-helper">推荐把设备放在两人附近再开始录音，也可以上传已有通话录音。'
-        f"单个音频不超过 {_esc(AUDIO_LIMIT_LABEL)}，支持 {_esc(SUPPORTED_AUDIO_LABEL)}。<br>"
-        "语音转写和分析只在本机完成，不调用在线语音识别；请确认已获得录音各方同意。"
-        "当前按整段对话判断，系统不会自动确认说话人身份。</p>",
-        unsafe_allow_html=True,
-    )
-    if voice_audio is not None:
-        audio_bytes = voice_audio.getvalue()
-        audio_name = getattr(voice_audio, "name", None) or "语音对话.wav"
-        if not Path(audio_name).suffix:
-            audio_name += ".wav"
+            audio_bytes = voice_audio.getvalue()
+            audio_name = getattr(voice_audio, "name", None) or "语音对话.wav"
+            if not Path(audio_name).suffix:
+                audio_name += ".wav"
 
 audio_token = _audio_token(audio_name, audio_bytes) if input_mode_ui == "voice" else ""
 signature = _current_signature(
@@ -1140,7 +1173,14 @@ signature = _current_signature(
     input_mode=input_mode_ui,
     audio_token=audio_token,
 )
-submit_label = "转写并分析对话" if input_mode_ui == "voice" else "生成分析报告"
+if input_mode_ui == "voice":
+    submit_label = (
+        "转写并分析示例对话"
+        if st.session_state.get("voice_use_sample")
+        else "转写并分析对话"
+    )
+else:
+    submit_label = "生成分析报告"
 previous_analysis = st.session_state.get("analysis")
 if previous_analysis is not None and previous_analysis.get("signature") != signature:
     st.session_state["analysis"] = None
@@ -1156,6 +1196,12 @@ with example_col:
         with st.popover("示例录音"):
             st.caption("虚构合成对话，仅用于演示。")
             if AUDIO_SAMPLE_PATH.is_file():
+                st.button(
+                    "使用示例对话",
+                    key="use_sample_audio",
+                    on_click=_use_sample_audio,
+                )
+                st.caption("点击后可直接分析示例，无需上传。")
                 st.download_button(
                     "下载示例 WAV",
                     data=AUDIO_SAMPLE_PATH.read_bytes(),
@@ -1163,7 +1209,7 @@ with example_col:
                     mime="audio/wav",
                     key="download_audio_sample",
                 )
-                st.caption("下载后把音频来源切换为“上传音频”，再上传该文件。")
+                st.caption("也可以下载后把音频来源切换为“上传音频”再上传。")
             else:
                 st.caption("示例录音文件不存在。")
     else:
@@ -1184,7 +1230,7 @@ with example_col:
 
 if detect_clicked:
     if input_mode_ui == "voice":
-        if voice_audio is None or not audio_bytes:
+        if not audio_bytes:
             st.session_state["analysis"] = None
             st.error("请先录制一段对话，或选择上传音频文件。")
         else:
